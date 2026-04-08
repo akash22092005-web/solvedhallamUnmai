@@ -191,9 +191,9 @@ export default function SettingsScreen() {
         {/* API Key Section */}
         <Section title="AI Configuration" colors={colors}>
           <View style={[styles.apiKeySection, { borderBottomWidth: 1, borderBottomColor: colors.border }]}>
-            <Text style={[styles.apiLabel, { color: colors.text }]}>Gemini API Key</Text>
+            <Text style={[styles.apiLabel, { color: colors.text }]}> API Key</Text>
             <Text style={[styles.apiHint, { color: colors.textSecondary }]}>
-              Required for news verification. Get one free at Google AI Studio.
+              Api key is required for news verification.
             </Text>
             <View style={styles.apiInputRow}>
               <TextInput
@@ -231,7 +231,10 @@ export default function SettingsScreen() {
             </View>
           </View>
           <Row
-            label="Get Free API Key"
+            label="Get Free API Key "
+            
+            value="through Google AI Studio"
+            
             onPress={() => Linking.openURL('https://aistudio.google.com/apikey')}
             colors={colors}
             last
@@ -242,7 +245,7 @@ export default function SettingsScreen() {
         <Section title="Status" colors={colors}>
           <Row
             label="API Key"
-            value={apiKey ? '✓ Configured' : '✕ Not Set'}
+            value={apiKey ? ' Configured' : ' Not Set'}
             colors={colors}
           />
           <Row
@@ -266,15 +269,15 @@ export default function SettingsScreen() {
 
         {/* About Section */}
         <Section title="About" colors={colors}>
-          <Row label="App" value="Truli OS" colors={colors} />
-          <Row label="Version" value="2.0.0 Nothing" colors={colors} />
-          <Row label="AI Model" value="Gemini 1.5 Flash" colors={colors} last />
+          <Row label="App" value="FakeBuster" colors={colors} />
+          <Row label="Version" value="1.0.0" colors={colors} />
+          <Row label="AI Model" value="ApiKey" colors={colors} last />
         </Section>
 
         {/* Footer */}
         <View style={styles.footer}>
           <Text style={[styles.footerText, { color: colors.textSecondary }]}>
-            Truli uses AI to analyze news claims.{'\n'}Always verify important news from multiple trusted sources.
+           Journalism is the 4th pillar of democracy
           </Text>
         </View>
       </ScrollView>

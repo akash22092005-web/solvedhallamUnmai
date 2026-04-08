@@ -112,7 +112,7 @@ const itemStyles = StyleSheet.create({
 function EmptyState({ colors }: { colors: typeof Colors.dark }) {
   return (
     <View style={emptyStyles.container}>
-      <Text style={emptyStyles.emoji}>📋</Text>
+      
       <Text style={[emptyStyles.title, { color: colors.text }]}>No History Yet</Text>
       <Text style={[emptyStyles.subtitle, { color: colors.textSecondary }]}>
         Your verified news claims will appear here. Head to the Check tab to start verifying!

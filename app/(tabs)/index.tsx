@@ -20,7 +20,7 @@ import {
   FlatList,
 } from 'react-native';
 import { useColorScheme } from '@/hooks/use-color-scheme';
-import { useApiKey, useHistory } from '@/hooks/use-storage';
+import { useApiKey, useHistory, useSessions, type ChatMessage, type ChatSession } from '@/hooks/use-storage';
 import { verifyNews, type VerificationResult, type VerdictType } from '@/services/gemini';
 import { Colors, Brand, Verdict, Spacing, Radius, Shadows, Fonts } from '@/constants/theme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -264,14 +264,6 @@ function LoadingSkeleton({ colors }: { colors: typeof Colors.dark }) {
 
 // ─── Main Chat Screen ────────────────────────────────────
 
-type ChatMessage = {
-  id: string;
-  text: string;
-  result?: VerificationResult;
-  error?: string;
-  loading?: boolean;
-};
-
 export default function CheckScreen() {
   const colorScheme = useColorScheme() ?? 'dark';
   const colors = Colors[colorScheme];
@@ -279,37 +271,86 @@ export default function CheckScreen() {
   
   const { apiKey } = useApiKey();
   const { addToHistory } = useHistory();
+  const { sessions, saveSession, deleteSession } = useSessions();
 
   const [inputText, setInputText] = useState('');
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [activeTab, setActiveTab] = useState<'chat' | 'sessions'>('chat');
+  const [currentSessionId, setCurrentSessionId] = useState<string>(Date.now().toString());
   const listRef = useRef<FlatList>(null);
 
-  const handleVerify = async () => {
-    if (!inputText.trim()) return;
-    
-    if (!apiKey) {
-      setMessages(prev => [...prev, { id: 'err-' + Date.now(), text: inputText, error: 'Please add your Gemini API key in the Settings tab first.' }]);
-      setInputText('');
-      return;
+  // Persist messages to active session whenever they change
+  useEffect(() => {
+    if (messages.length > 0) {
+      const title = messages[0].text.substring(0, 30) + (messages[0].text.length > 30 ? '...' : '');
+      saveSession({
+        id: currentSessionId,
+        title,
+        timestamp: parseInt(currentSessionId),
+        messages,
+      });
     }
-    if (inputText.trim().length < 10) {
-      setMessages(prev => [...prev, { id: 'err-' + Date.now(), text: inputText, error: 'Please enter a longer news claim (at least 10 characters).' }]);
-      setInputText('');
-      return;
-    }
+  }, [messages, currentSessionId, saveSession]);
 
+  const startNewChat = () => {
+    setCurrentSessionId(Date.now().toString());
+    setMessages([]);
+    setActiveTab('chat');
+  };
+
+  const loadSession = (session: ChatSession) => {
+    setCurrentSessionId(session.id);
+    setMessages(session.messages);
+    setActiveTab('chat');
+  };
+
+  const handleVerify = async () => {
     const currentText = inputText.trim();
     setInputText('');
     const id = Date.now().toString();
 
-    setMessages(prev => [...prev, { id, text: currentText, loading: true }]);
+    // Add user message to state immediately (this triggers persistence)
+    const newUserMsg: ChatMessage = { id: 'u-' + id, text: currentText, role: 'user' };
+    setMessages(prev => [...prev, newUserMsg]);
+
+    if (!apiKey) {
+      const errorMsg: ChatMessage = { 
+        id: 'err-' + id, 
+        text: '', 
+        role: 'bot',
+        error: 'Please add your Gemini API key in the Settings tab first.' 
+      };
+      setMessages(prev => {
+        // Replace or Append? Usually we append the error as a response to that message
+        const last = prev[prev.length - 1];
+        if (last && last.text === currentText && !last.error && !last.result) {
+           return [...prev, errorMsg];
+        }
+        return prev;
+      });
+      return;
+    }
+
+    if (currentText.length < 10) {
+      const errorMsg: ChatMessage = { 
+        id: 'err-' + id, 
+        text: '', 
+        role: 'bot',
+        error: 'Please enter a longer news claim (at least 10 characters).' 
+      };
+      setMessages(prev => [...prev, errorMsg]);
+      return;
+    }
+
+    const botId = 'b-' + id;
+    setMessages(prev => [...prev, { id: botId, text: '', role: 'bot', loading: true }]);
 
     try {
       const res = await verifyNews(currentText, apiKey);
-      setMessages(prev => prev.map(m => m.id === id ? { ...m, result: res, loading: false } : m));
+      setMessages(prev => prev.map(m => m.id === botId ? { ...m, result: res, loading: false } : m));
       await addToHistory(res);
     } catch (e: any) {
-      setMessages(prev => prev.map(m => m.id === id ? { ...m, error: e.message || 'Something went wrong.', loading: false } : m));
+      setMessages(prev => prev.map(m => m.id === botId ? { ...m, error: e.message || 'Something went wrong.', loading: false } : m));
     }
   };
 
@@ -317,22 +358,26 @@ export default function CheckScreen() {
     return (
       <View style={styles.messageWrapper}>
         {/* User Bubble */}
-        <View style={styles.userBubbleContainer}>
-          <View style={[styles.userBubble, { backgroundColor: colors.text }]}>
-            <Text style={[styles.userText, { color: colors.background }]}>{item.text}</Text>
-          </View>
-        </View>
-
-        {/* Bot Response Wrapper */}
-        <View style={styles.botBubbleContainer}>
-          {item.loading && <LoadingSkeleton colors={colors} />}
-          {item.error && (
-            <View style={[styles.errorBox, { borderColor: colors.text, borderWidth: 1 }]}>
-              <Text style={[styles.errorText, { color: colors.text }]}>{item.error}</Text>
+        {item.role === 'user' && (
+          <View style={styles.userBubbleContainer}>
+            <View style={[styles.userBubble, { backgroundColor: colors.text }]}>
+              <Text style={[styles.userText, { color: colors.background }]}>{item.text}</Text>
             </View>
-          )}
-          {item.result && <ResultCard result={item.result} colors={colors} />}
-        </View>
+          </View>
+        )}
+ 
+        {/* Bot Response Wrapper */}
+        {item.role === 'bot' && (
+          <View style={styles.botBubbleContainer}>
+            {item.loading && <LoadingSkeleton colors={colors} />}
+            {item.error && (
+              <View style={[styles.errorBox, { borderColor: colors.text, borderWidth: 1 }]}>
+                <Text style={[styles.errorText, { color: colors.text }]}>{item.error}</Text>
+              </View>
+            )}
+            {item.result && <ResultCard result={item.result} colors={colors} />}
+          </View>
+        )}
       </View>
     );
   };
@@ -340,54 +385,113 @@ export default function CheckScreen() {
   return (
     <KeyboardAvoidingView 
       style={[styles.container, { backgroundColor: colors.background }]} 
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      behavior={Platform.OS === 'android' ? 'padding' : 'padding'}
+      keyboardVerticalOffset={Platform.OS === 'android' ? 0 : 60}
     >
       <View style={{ flex: 1, paddingTop: insets.top }}>
         <View style={styles.header}>
-          <Text style={[styles.logo, { color: colors.text }]}>Truli</Text>
+          <Text style={[styles.logo, { color: colors.text }]}>FakeBuster</Text>
           <Text style={[styles.tagline, { color: colors.textSecondary }]}>Chat to verify news</Text>
         </View>
 
-        <FlatList
-          ref={listRef}
-          data={messages}
-          keyExtractor={item => item.id}
-          renderItem={renderMessage}
-          contentContainerStyle={styles.listContent}
-          showsVerticalScrollIndicator={false}
-          onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
-          onLayout={() => listRef.current?.scrollToEnd({ animated: true })}
-          ListEmptyComponent={
-            <View style={styles.emptyHint}>
-              <Text style={styles.emptyEmoji}>💬</Text>
-              <Text style={[styles.emptyTitle, { color: colors.text }]}>Ask Truli</Text>
-              <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
-                Paste any news claim below and our AI will cross-check it against known facts and reliable sources.
-              </Text>
-            </View>
-          }
-        />
-
-        {/* Chat Input Bar */}
-        <View style={[styles.inputBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
-          <TextInput
-            style={[styles.chatInput, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder }]}
-            placeholder="Type or paste a claim..."
-            placeholderTextColor={colors.placeholder}
-            value={inputText}
-            onChangeText={setInputText}
-            multiline
-            maxLength={2000}
-          />
+        {/* Tab Switcher */}
+        <View style={styles.tabsContainer}>
           <TouchableOpacity 
-            style={[styles.sendButton, { backgroundColor: colors.text, opacity: inputText.trim() ? 1 : 0.5 }]}
-            onPress={handleVerify}
-            disabled={!inputText.trim()}
+            onPress={() => setActiveTab('chat')}
+            style={[styles.tab, activeTab === 'chat' && { borderBottomColor: colors.text }]}
           >
-            <Text style={{ color: colors.background, fontWeight: '700', fontSize: 20 }}>↑</Text>
+            <Text style={[styles.tabText, { color: activeTab === 'chat' ? colors.text : colors.textSecondary }]}>Chat</Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            onPress={() => setActiveTab('sessions')}
+            style={[styles.tab, activeTab === 'sessions' && { borderBottomColor: colors.text }]}
+          >
+            <Text style={[styles.tabText, { color: activeTab === 'sessions' ? colors.text : colors.textSecondary }]}>Sessions</Text>
           </TouchableOpacity>
         </View>
+
+        {activeTab === 'chat' ? (
+          <>
+            <FlatList
+              ref={listRef}
+              data={messages}
+              keyExtractor={item => item.id}
+              renderItem={renderMessage}
+              contentContainerStyle={styles.listContent}
+              showsVerticalScrollIndicator={false}
+              onContentSizeChange={() => listRef.current?.scrollToEnd({ animated: true })}
+              onLayout={() => listRef.current?.scrollToEnd({ animated: true })}
+              ListEmptyComponent={
+                <View style={styles.emptyHint}>
+                  <Text style={[styles.emptyTitle, { color: colors.text }]}>Ask FakeBuster</Text>
+                  <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
+                    Paste any news claim below and our AI will cross-check it against known facts and reliable sources.
+                  </Text>
+                </View>
+              }
+            />
+
+            {/* Chat Input Bar */}
+            <View style={[styles.inputBar, { backgroundColor: colors.surface, borderTopColor: colors.border }]}>
+              <TextInput
+                style={[styles.chatInput, { backgroundColor: colors.inputBg, color: colors.inputText, borderColor: colors.inputBorder }]}
+                placeholder="Type or paste a claim..."
+                placeholderTextColor={colors.placeholder}
+                value={inputText}
+                onChangeText={setInputText}
+                multiline
+                maxLength={2000}
+              />
+              <TouchableOpacity 
+                style={[styles.sendButton, { backgroundColor: colors.text, opacity: inputText.trim() ? 1 : 0.5 }]}
+                onPress={handleVerify}
+                disabled={!inputText.trim()}
+              >
+                <Text style={{ color: colors.background, fontWeight: '700', fontSize: 20 }}>↑</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        ) : (
+          <View style={styles.sessionsPlaceholder}>
+           <TouchableOpacity 
+             style={[styles.newChatBtn, { borderColor: colors.text }]}
+             onPress={startNewChat}
+           >
+             <Text style={[styles.newChatText, { color: colors.text }]}>+ NEW CHAT</Text>
+           </TouchableOpacity>
+
+           {sessions.length === 0 ? (
+             <>
+               <Text style={[styles.emptyTitle, { color: colors.text, marginTop: Spacing.xl }]}>No Recent Sessions</Text>
+               <Text style={[styles.emptySubtext, { color: colors.textSecondary }]}>
+                 Your active chat sessions will be archived here for easy access.
+               </Text>
+             </>
+           ) : (
+             <FlatList
+               data={sessions}
+               keyExtractor={s => s.id}
+               style={{ width: '100%', marginTop: Spacing.lg }}
+               renderItem={({ item }) => (
+                 <View style={[styles.sessionItem, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                   <TouchableOpacity 
+                    style={{ flex: 1 }}
+                    onPress={() => loadSession(item)}
+                   >
+                     <Text style={[styles.sessionTitle, { color: colors.text }]} numberOfLines={1}>{item.title}</Text>
+                     <Text style={[styles.sessionMeta, { color: colors.textSecondary }]}>
+                       {item.messages.length} messages · {new Date(item.timestamp).toLocaleDateString()}
+                     </Text>
+                   </TouchableOpacity>
+                   <TouchableOpacity onPress={() => deleteSession(item.id)}>
+                     <Text style={{ color: colors.textSecondary, fontSize: 18 }}>✕</Text>
+                   </TouchableOpacity>
+                 </View>
+               )}
+             />
+           )}
+        </View>
+      )}
       </View>
     </KeyboardAvoidingView>
   );
@@ -481,5 +585,59 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     marginLeft: Spacing.md,
+  },
+  tabsContainer: {
+    flexDirection: 'row',
+    paddingHorizontal: Spacing.lg,
+    backgroundColor: 'transparent',
+  },
+  tab: {
+    paddingVertical: Spacing.md,
+    marginRight: Spacing.xl,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
+  },
+  tabText: {
+    fontSize: 14,
+    fontWeight: '700',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  sessionsPlaceholder: {
+    flex: 1,
+    alignItems: 'center',
+    paddingHorizontal: Spacing.lg,
+  },
+  newChatBtn: {
+    width: '100%',
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    alignItems: 'center',
+    marginTop: Spacing.lg,
+  },
+  newChatText: {
+    fontSize: 14,
+    fontWeight: '800',
+    letterSpacing: 2,
+  },
+  sessionItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: Spacing.lg,
+    borderRadius: Radius.lg,
+    borderWidth: 1,
+    marginBottom: Spacing.md,
+    gap: Spacing.md,
+  },
+  sessionTitle: {
+    fontSize: 16,
+    fontWeight: '700',
+    marginBottom: 4,
+  },
+  sessionMeta: {
+    fontSize: 12,
+    fontWeight: '500',
   },
 });

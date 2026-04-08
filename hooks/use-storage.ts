@@ -8,31 +8,61 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { VerificationResult } from '@/services/gemini';
 
 const STORAGE_KEYS = {
-  API_KEY: '@truli/api_key',
-  HISTORY: '@truli/history',
+  API_KEY: '@FakeBuster/api_key',
+  HISTORY: '@FakeBuster/history',
+  SESSIONS: '@FakeBuster/sessions',
+};
+
+export type ChatMessage = {
+  id: string;
+  text: string;
+  role: 'user' | 'bot';
+  result?: any; 
+  error?: string;
+  loading?: boolean;
+};
+
+export type ChatSession = {
+  id: string;
+  title: string;
+  timestamp: number;
+  messages: ChatMessage[];
 };
 
 // ─── API Key Hook ────────────────────────────────────────
+
+let apiKeyListeners: ((key: string) => void)[] = [];
 
 export function useApiKey() {
   const [apiKey, setApiKeyState] = useState<string>('');
   const [loading, setLoading] = useState(true);
 
+  const notifyListeners = (key: string) => {
+    apiKeyListeners.forEach((listener) => listener(key));
+  };
+
   useEffect(() => {
+    const updateLocalState = (key: string) => setApiKeyState(key);
+    apiKeyListeners.push(updateLocalState);
+
     AsyncStorage.getItem(STORAGE_KEYS.API_KEY).then((value) => {
       if (value) setApiKeyState(value);
       setLoading(false);
     });
+
+    return () => {
+      apiKeyListeners = apiKeyListeners.filter((l) => l !== updateLocalState);
+    };
   }, []);
 
   const setApiKey = useCallback(async (key: string) => {
     await AsyncStorage.setItem(STORAGE_KEYS.API_KEY, key);
-    setApiKeyState(key);
+    notifyListeners(key);
   }, []);
 
   const clearApiKey = useCallback(async () => {
     await AsyncStorage.removeItem(STORAGE_KEYS.API_KEY);
-    setApiKeyState('');
+    notifyListeners('');
   }, []);
 
   return { apiKey, setApiKey, clearApiKey, loading };
@@ -84,4 +114,51 @@ export function useHistory() {
   }, []);
 
   return { history, addToHistory, removeFromHistory, clearHistory, loading, refresh: loadHistory };
+}
+
+// ─── Sessions Hook ────────────────────────────────────────
+
+export function useSessions() {
+  const [sessions, setSessionsState] = useState<ChatSession[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const loadSessions = useCallback(async () => {
+    try {
+      const raw = await AsyncStorage.getItem(STORAGE_KEYS.SESSIONS);
+      if (raw) {
+        setSessionsState(JSON.parse(raw));
+      }
+    } catch {
+      setSessionsState([]);
+    }
+    setLoading(false);
+  }, []);
+
+  useEffect(() => {
+    loadSessions();
+  }, [loadSessions]);
+
+  const saveSession = useCallback(async (session: ChatSession) => {
+    setSessionsState(prev => {
+      const exists = prev.find(s => s.id === session.id);
+      let updated;
+      if (exists) {
+        updated = prev.map(s => s.id === session.id ? session : s);
+      } else {
+        updated = [session, ...prev];
+      }
+      AsyncStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(updated.slice(0, 100)));
+      return updated;
+    });
+  }, []);
+
+  const deleteSession = useCallback(async (id: string) => {
+    setSessionsState(prev => {
+      const updated = prev.filter(s => s.id !== id);
+      AsyncStorage.setItem(STORAGE_KEYS.SESSIONS, JSON.stringify(updated));
+      return updated;
+    });
+  }, []);
+
+  return { sessions, saveSession, deleteSession, loading, refresh: loadSessions };
 }
